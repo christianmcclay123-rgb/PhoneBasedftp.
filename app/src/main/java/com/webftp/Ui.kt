@@ -400,6 +400,16 @@ fun BrowserScreen(vm: MainViewModel, snackbar: SnackbarHostState) {
         }
     }
 
+    if (vm.connectionLost) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Connection lost") },
+            text = { Text("The server stopped responding. You can try to reconnect, or disconnect and go back to your connections.") },
+            confirmButton = { TextButton(enabled = !vm.busy, onClick = { vm.reconnect() }) { Text("Reconnect") } },
+            dismissButton = { TextButton(onClick = { vm.disconnect() }) { Text("Disconnect") } },
+        )
+    }
+
     selected?.let { f ->
         AlertDialog(
             onDismissRequest = { selected = null },

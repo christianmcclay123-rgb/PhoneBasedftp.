@@ -182,7 +182,7 @@ class FtpRemote(private val c: Connection) : RemoteClient {
     }
 
     override fun close() {
-        runCatching { ftp.logout() }
+        // No polite logout: on a dead connection it would hang. Dropping the socket is enough.
         runCatching { ftp.disconnect() }
     }
 }

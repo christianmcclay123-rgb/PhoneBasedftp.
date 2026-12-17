@@ -41,6 +41,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     var editor by mutableStateOf<EditorState?>(null)
 
+    /** True when the server connection died and a reconnect didn't work. The UI then offers Reconnect / Disconnect. */
+    var connectionLost by mutableStateOf(false)
+        private set
+
+    private var userDisconnected = false
     private var client: RemoteClient? = null
     private val lock = Mutex()
 
@@ -70,7 +75,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message ?: e.javaClass.simpleName
+                if (!userDisconnected) {
+                    message = e.message ?: e.javaClass.simpleName
+                    if (active != null && (client == null || looksDropped(e))) connectionLost = true
+                }
             } finally {
                 busy = false
             }
@@ -116,6 +124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- session -----------------------------------------------------------
 
     fun connect(c: Connection) = launchOp {
+        userDisconnected = false
         val rc = withContext(Dispatchers.IO) {
             val r: RemoteClient = if (c.protocol == Protocol.SFTP) SftpRemote(c) else FtpRemote(c)
             try {
@@ -139,15 +148,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         load(start)
     }
 
+    /** Works even if an operation is stuck: closes the socket without waiting for it, which also unblocks that operation. */
     fun disconnect() {
+        userDisconnected = true
         val c = client
         client = null
         active = null
         editor = null
         files = emptyList()
+        connectionLost = false
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { lock.withLock { c?.close() } }
+            runCatching { c?.close() }
         }
+    }
+
+    fun reconnect() = launchOp {
+        connectionLost = false
+        withContext(Dispatchers.IO) { lock.withLock { reconnectLocked() } }
+        load(path)
     }
 
     // ---- browsing ----------------------------------------------------------
