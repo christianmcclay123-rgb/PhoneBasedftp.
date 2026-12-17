@@ -77,8 +77,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Runs [block] on the server connection. If the connection has dropped (idle timeout), reconnects once and retries. */
     private suspend fun <T> io(block: (RemoteClient) -> T): T = withContext(Dispatchers.IO) {
-        lock.withLock { block(client ?: throw IOException("Not connected")) }
+        lock.withLock {
+            try {
+                block(client ?: throw IOException("Not connected"))
+            } catch (e: Exception) {
+                if (!looksDropped(e) || active == null) throw e
+                reconnectLocked()
+                block(client ?: throw IOException("Not connected"))
+            }
+        }
+    }
+
+    private fun looksDropped(e: Exception): Boolean {
+        val m = (e.message ?: "").lowercase()
+        return listOf(
+            "broken pipe", "connection reset", "connection closed", "session is down",
+            "socket closed", "eof", "timed out", "421", "not connected",
+        ).any { it in m }
+    }
+
+    private fun reconnectLocked() {
+        val c = active ?: throw IOException("Not connected")
+        val old = client
+        client = null
+        runCatching { old?.close() }
+        val r: RemoteClient = if (c.protocol == Protocol.SFTP) SftpRemote(c) else FtpRemote(c)
+        try {
+            r.connect()
+        } catch (e: Exception) {
+            runCatching { r.close() }
+            throw e
+        }
+        client = r
     }
 
     // ---- session -----------------------------------------------------------
